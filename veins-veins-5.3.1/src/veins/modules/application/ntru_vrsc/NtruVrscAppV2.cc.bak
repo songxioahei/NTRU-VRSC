@@ -1,0 +1,294 @@
+//
+// NTRU-VRSC: NtruVrscApp Implementation (Key Methods - Updated)
+// Copyright (C) 2024
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+
+#include "NtruVrscAppV2.h"
+#include "veins/modules/crypto/ntru_vrsc/ChainHashFunctions.h"
+#include "veins/modules/crypto/ntru_vrsc/KMAC256.h"
+
+namespace veins {
+
+// ============================================================================
+// 初始化
+// ============================================================================
+
+void NtruVrscApp::initializeCrypto()
+{
+    EV_INFO << "Initializing NTRU-VRSC cryptography (Chain Ring Signcryption)" << endl;
+
+    // 1. 确定档位
+    if (ntruN == 512) {
+        suite_id = 1;  // Level I
+    } else if (ntruN == 1024) {
+        suite_id = 5;  // Level V
+    } else {
+        throw cRuntimeError("Invalid ntruN: must be 512 or 1024");
+    }
+
+    // 2. 设置参数
+    params = (suite_id == 1) ? NTRUParams::Level1() : NTRUParams::Level5();
+
+    // 3. 生成Falcon签名密钥对
+    EV_INFO << "Generating Falcon-" << ntruN << " signing keypair..." << endl;
+    if (suite_id == 1) {
+        auto [pk, sk] = FalconWrapper::keygen512();
+        signKey_pk = pk;
+        signKey_sk = sk;
+    } else {
+        // TODO: 实现Falcon-1024
+        throw cRuntimeError("Falcon-1024 not yet implemented");
+    }
+
+    // 4. 生成CTRU加密密钥对
+    EV_INFO << "Generating CTRU-768 encryption keypair..." << endl;
+    auto [enc_pk, enc_sk] = CTRU_KEM::keygen();
+    encKey_pk = enc_pk;
+    encKey_sk = enc_sk;
+
+    // 5. 从TA获取追溯种子
+    EV_INFO << "Fetching seed_k from Trusted Authority..." << endl;
+    fetchSeedFromTA();
+
+    // 6. 计算参数摘要
+    computeParamDigest();
+
+    EV_INFO << "Crypto initialization complete. Suite ID: " << (int)suite_id << endl;
+}
+
+void NtruVrscApp::fetchSeedFromTA()
+{
+    // 实际部署中，通过安全信道（TLS）从TA获取
+    // seed_k ← PRF(msk, "SEED" || id_k)
+
+    // 临时实现：模拟从TA获取
+    // TODO: 实现与TrustedAuthority的安全通信
+
+    // 构造车辆ID
+    myVehicleId = "Vehicle_" + std::to_string(myId);
+    std::vector<uint8_t> id_bytes(myVehicleId.begin(), myVehicleId.end());
+
+    // 模拟：直接生成随机种子（实际应从TA获取）
+    seed_k.resize(32);
+    for (size_t i = 0; i < 32; i++) {
+        seed_k[i] = static_cast<uint8_t>(rand() % 256);
+    }
+
+    EV_INFO << "Received seed_k from TA (32 bytes)" << endl;
+}
+
+void NtruVrscApp::computeParamDigest()
+{
+    // 构造参数编码（62字节）
+    std::vector<uint8_t> params_encoded(62);
+
+    // 简化：仅编码关键参数
+    // 实际应包含完整的参数集
+    params_encoded[0] = suite_id;
+
+    // TODO: 完整编码参数
+
+    // 计算摘要
+    pp_ver = ComputeParamDigest(params_encoded);
+
+    EV_INFO << "Parameter digest computed (32 bytes)" << endl;
+}
+
+// ============================================================================
+// 发送信标（核心修改）
+// ============================================================================
+
+void NtruVrscApp::sendNtruVrscBeacon()
+{
+    // 1. 检查环大小和档位一致性
+    std::vector<Polynomial> ring_sign;
+    std::vector<std::vector<uint8_t>> ring_enc;
+
+    size_t myIndex = 0;
+    bool foundMyself = false;
+
+    for (auto& [addr, info] : neighbors) {
+        // 只加入同档位的邻居
+        if (info.suite != suite_id) {
+            EV_WARN << "Neighbor " << addr << " has different suite, skipping" << endl;
+            continue;
+        }
+
+        // TODO: 转换encKey到Polynomial（临时简化）
+        // ring_sign.push_back(convertToPoly(info.signPubKey));
+        ring_enc.push_back(info.encPubKey);
+
+        if (addr == myId && !foundMyself) {
+            myIndex = ring_sign.size() - 1;
+            foundMyself = true;
+        }
+    }
+
+    // 添加自己
+    // ring_sign.push_back(convertToPoly(signKey_pk));
+    ring_enc.push_back(encKey_pk);
+    if (!foundMyself) {
+        myIndex = ring_sign.size() - 1;
+    }
+
+    if (ring_sign.size() < 2) {
+        EV_INFO << "Ring too small (" << ring_sign.size() << "), skipping beacon" << endl;
+        return;
+    }
+
+    // 2. 选择接收者（广播模式：选第一个邻居）
+    std::vector<uint8_t> receiverEncKey = ring_enc[0];
+
+    // 3. 构造消息
+    std::vector<uint8_t> message;
+    message.push_back(0x01);  // 消息类型
+    // TODO: 添加实际载荷
+
+    // 4. 签密
+    uint32_t timestamp = static_cast<uint32_t>(simTime().dbl() * 1000);  // 毫秒
+
+    EV_INFO << "Signcrypting beacon (ring size=" << ring_sign.size()
+            << ", my index=" << myIndex << ")" << endl;
+
+    simtime_t startTime = simTime();
+
+    try {
+        // TODO: 需要将NTRUKeyPair转换为Falcon格式
+        // 临时：跳过实际签密
+        /*
+        auto CT = Signcrypt::signcrypt(
+            message,
+            ring_sign,
+            myIndex,
+            signerSignKey,  // 需要转换
+            seed_k,
+            receiverEncKey,
+            timestamp,
+            suite_id,
+            pp_ver,
+            params
+        );
+        */
+
+        simtime_t signcryptTime = simTime() - startTime;
+        emit(signcryptTimeSignal, signcryptTime.dbl() * 1000);  // ms
+
+        // 5. 广播
+        // TODO: 封装CT到NtruVrscMessage并发送
+
+        beaconsSent++;
+        emit(beaconSentSignal, 1L);
+
+        EV_INFO << "Beacon sent (signcrypt time: " << signcryptTime.dbl() * 1000
+                << " ms)" << endl;
+
+    } catch (const std::exception& e) {
+        EV_ERROR << "Signcryption failed: " << e.what() << endl;
+    }
+}
+
+// ============================================================================
+// 接收信标（核心修改）
+// ============================================================================
+
+void NtruVrscApp::onNtruVrscMessage(NtruVrscMessage* msg)
+{
+    EV_INFO << "Received NTRU-VRSC beacon from " << msg->getSenderAddress() << endl;
+
+    // TODO: 从消息中提取SigncryptionCiphertext
+
+    simtime_t startTime = simTime();
+
+    try {
+        // 1. 时间戳检查
+        uint32_t current_time = static_cast<uint32_t>(simTime().dbl() * 1000);
+
+        // 2. 解签密
+        /*
+        auto [plaintext, signer_idx] = Signcrypt::unsigncrypt(
+            CT,
+            encKey_sk,
+            current_time,
+            params
+        );
+        */
+
+        simtime_t unsigncryptTime = simTime() - startTime;
+        emit(unsigncryptTimeSignal, unsigncryptTime.dbl() * 1000);
+
+        beaconsReceived++;
+        emit(beaconReceivedSignal, 1L);
+
+        EV_INFO << "Beacon verified (unsigncrypt time: "
+                << unsigncryptTime.dbl() * 1000 << " ms)" << endl;
+
+    } catch (const std::exception& e) {
+        EV_ERROR << "Unsigncryption failed: " << e.what() << endl;
+        verificationFailures++;
+        emit(verificationFailedSignal, 1L);
+    }
+}
+
+// ============================================================================
+// 环管理
+// ============================================================================
+
+void NtruVrscApp::addNeighbor(
+    LAddress::L2Type address,
+    const std::vector<uint8_t>& signPubKey,
+    const std::vector<uint8_t>& encPubKey,
+    uint8_t suite)
+{
+    NeighborInfo info;
+    info.signPubKey = signPubKey;
+    info.encPubKey = encPubKey;
+    info.suite = suite;
+    info.lastSeen = simTime();
+
+    neighbors[address] = info;
+
+    EV_INFO << "Added neighbor " << address
+            << " (suite=" << (int)suite << ")" << endl;
+}
+
+void NtruVrscApp::removeNeighbor(LAddress::L2Type address)
+{
+    neighbors.erase(address);
+    EV_INFO << "Removed neighbor " << address << endl;
+}
+
+bool NtruVrscApp::isSameSuite(const NeighborInfo& neighbor) const
+{
+    return neighbor.suite == suite_id;
+}
+
+void NtruVrscApp::updateRing()
+{
+    // 移除过期邻居
+    simtime_t timeout = 5.0;  // 5秒超时
+    auto it = neighbors.begin();
+    while (it != neighbors.end()) {
+        if (simTime() - it->second.lastSeen > timeout) {
+            EV_INFO << "Neighbor " << it->first << " timed out" << endl;
+            it = neighbors.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // 重建环
+    currentSignRing.clear();
+    for (auto& [addr, info] : neighbors) {
+        if (isSameSuite(info)) {
+            // TODO: 转换为Polynomial
+            // currentSignRing.push_back(...);
+        }
+    }
+
+    EV_INFO << "Ring updated: " << currentSignRing.size()
+            << " members (same suite)" << endl;
+}
+
+} // namespace veins

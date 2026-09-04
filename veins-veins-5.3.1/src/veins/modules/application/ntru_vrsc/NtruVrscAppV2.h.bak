@@ -1,0 +1,177 @@
+//
+// NTRU-VRSC: NtruVrscApp - Application layer implementation (Updated)
+// Copyright (C) 2024
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+
+#pragma once
+
+#include "veins/veins.h"
+#include "veins/modules/application/ieee80211p/DemoBaseApplLayer.h"
+#include "veins/modules/application/ntru_vrsc/NtruVrscMessage_m.h"
+#include "veins/modules/crypto/ntru_vrsc/ChainSigncrypt.h"
+#include "veins/modules/crypto/ntru_vrsc/FalconWrapper.h"
+#include "veins/modules/crypto/ntru_vrsc/CTRUWrapper.h"
+#include "veins/modules/crypto/ntru_vrsc/NTRUParams.h"
+#include <map>
+#include <set>
+
+namespace veins {
+
+/**
+ * @brief NTRU-VRSC V2X application layer (Updated for Chain Ring Signcryption)
+ *
+ * 新方案特性:
+ * - 分离签名密钥（Falcon）和加密密钥（CTRU）
+ * - PRF追溯标签（seed_k）
+ * - 链式环签名（无linkableTag）
+ * - CTRU-KEM + AEAD加密
+ */
+class VEINS_API NtruVrscApp : public DemoBaseApplLayer {
+public:
+    void initialize(int stage) override;
+    void finish() override;
+
+protected:
+    // Message handlers
+    void handleSelfMsg(cMessage* msg) override;
+    void handlePositionUpdate(cObject* obj) override;
+    void handleLowerMsg(cMessage* msg) override;
+
+    // NTRU-VRSC specific message handling
+    virtual void onNtruVrscMessage(NtruVrscMessage* msg);
+
+    // Beacon transmission
+    virtual void sendNtruVrscBeacon();
+
+    // Ring management
+    virtual void updateRing();
+    virtual void addNeighbor(LAddress::L2Type address,
+                            const std::vector<uint8_t>& signPubKey,
+                            const std::vector<uint8_t>& encPubKey,
+                            uint8_t suite);
+    virtual void removeNeighbor(LAddress::L2Type address);
+    virtual std::vector<Polynomial> getCurrentSignRing();
+    virtual std::vector<std::vector<uint8_t>> getCurrentEncRing();
+
+private:
+    // ========================================================================
+    // 密钥分离（新方案）
+    // ========================================================================
+
+    // 签名密钥对（Falcon）
+    std::vector<uint8_t> signKey_sk;        // Falcon私钥（1281B for 512）
+    std::vector<uint8_t> signKey_pk;        // Falcon公钥（897B for 512）
+
+    // 加密密钥对（CTRU）
+    std::vector<uint8_t> encKey_sk;         // CTRU私钥
+    std::vector<uint8_t> encKey_pk;         // CTRU公钥（1152B）
+
+    // 追溯种子（从TA获取）
+    std::vector<uint8_t> seed_k;            // 256-bit追溯种子
+
+    // 参数与身份
+    std::string myVehicleId;                // 车辆ID（用于TA注册）
+    uint8_t suite_id;                       // 档位标识（1=Level I, 5=Level V）
+    std::vector<uint8_t> pp_ver;            // 参数摘要（32B）
+    NTRUParams params;                      // NTRU参数集
+
+    // TA公钥（用于追溯标签，已废弃加密方式）
+    // Polynomial taPubKey;  ← 删除，不再使用
+
+    // ========================================================================
+    // 环管理（更新）
+    // ========================================================================
+
+    struct NeighborInfo {
+        std::vector<uint8_t> signPubKey;    // Falcon公钥
+        std::vector<uint8_t> encPubKey;     // CTRU公钥
+        uint8_t suite;                       // 档位（必须一致）
+        simtime_t lastSeen;
+        Coord position;
+    };
+    std::map<LAddress::L2Type, NeighborInfo> neighbors;
+
+    // 当前环（签名用）
+    std::vector<Polynomial> currentSignRing;
+
+    // ========================================================================
+    // 配置参数（从NED）
+    // ========================================================================
+
+    int ntruN;                              // 512 or 1024
+    int ntruQ;                              // 12289 (签名) / 4621 (加密)
+    double ntruSigma;                       // Falcon σ: 165.7 / 168.4
+    double ntruSamplerS;                    // σ_sig
+    double ntruSigmaTag;                    // 已废弃（PRF方式）
+    int ringSize;                           // 目标环大小
+    simtime_t ringUpdateInterval;
+    int beaconInterval;
+    bool sendBeacons;
+    bool useSimplifiedFFO;
+    int maxSigncryptRetries;
+    std::string taAddress;
+    bool enableTracing;
+
+    // Self-messages
+    cMessage* sendBeaconEvt;
+    cMessage* ringUpdateEvt;
+
+    // ========================================================================
+    // 统计信号
+    // ========================================================================
+
+    simsignal_t signcryptTimeSignal;
+    simsignal_t unsigncryptTimeSignal;
+    simsignal_t beaconSentSignal;
+    simsignal_t beaconReceivedSignal;
+    simsignal_t verificationFailedSignal;
+
+    uint32_t beaconsSent;
+    uint32_t beaconsReceived;
+    uint32_t verificationFailures;
+
+    // ========================================================================
+    // 辅助方法
+    // ========================================================================
+
+    /**
+     * @brief 初始化密钥和参数
+     *
+     * 新流程:
+     * 1. 生成Falcon签名密钥对
+     * 2. 生成CTRU加密密钥对
+     * 3. 从TA获取seed_k（通过安全信道）
+     * 4. 计算pp_ver参数摘要
+     */
+    void initializeCrypto();
+
+    /**
+     * @brief 从TA获取追溯种子
+     *
+     * 通过安全信道（如TLS）从TA获取：
+     * seed_k ← PRF(msk, "SEED" || id_k)
+     */
+    void fetchSeedFromTA();
+
+    /**
+     * @brief 计算参数摘要
+     *
+     * pp_ver ← SHAKE256(params_encoded || suite_id)
+     */
+    void computeParamDigest();
+
+    /**
+     * @brief 检查邻居档位一致性
+     */
+    bool isSameSuite(const NeighborInfo& neighbor) const;
+
+    // 序列化工具
+    Polynomial hexToPolynomial(const std::string& hex) const;
+    std::string polynomialToHex(const Polynomial& poly) const;
+    std::vector<uint8_t> hexToBytes(const std::string& hex) const;
+    std::string bytesToHex(const std::vector<uint8_t>& bytes) const;
+};
+
+} // namespace veins

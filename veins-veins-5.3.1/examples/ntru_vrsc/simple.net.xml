@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- SUMO网络文件 - 简单直道场景 -->
+<net version="1.6" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/net_file.xsd">
+
+    <location netOffset="0.00,0.00" convBoundary="0.00,0.00,1000.00,0.00" origBoundary="0.00,0.00,1000.00,0.00" projParameter="!"/>
+
+    <edge id="road" from="start" to="end" priority="1">
+        <lane id="road_0" index="0" speed="13.89" length="1000.00" shape="0.00,-1.60 1000.00,-1.60"/>
+        <lane id="road_1" index="1" speed="13.89" length="1000.00" shape="0.00,1.60 1000.00,1.60"/>
+    </edge>
+
+    <junction id="start" type="dead_end" x="0.00" y="0.00" incLanes="" intLanes="" shape="0.00,3.20 0.00,-3.20"/>
+    <junction id="end" type="dead_end" x="1000.00" y="0.00" incLanes="road_0 road_1" intLanes="" shape="1000.00,-3.20 1000.00,3.20"/>
+
+</net>

@@ -1,0 +1,36 @@
+#!/bin/bash
+#
+# 运行NTRU-VRSC仿真示例
+#
+
+cd "$(dirname "$0")"
+
+# Veins二进制文件路径
+VEINS_BIN="../../bin/veins_run"
+
+# 如果在Windows，使用.exe
+if [[ "$OSTYPE" == "msys" ]] || [[ "$OSTYPE" == "win32" ]]; then
+    VEINS_BIN="../../bin/veins_run.exe"
+fi
+
+# 运行仿真
+echo "=========================================="
+echo "Running NTRU-VRSC Simulation"
+echo "=========================================="
+echo ""
+
+if [ ! -f "$VEINS_BIN" ]; then
+    echo "Error: Veins binary not found at $VEINS_BIN"
+    echo "Please compile Veins first."
+    exit 1
+fi
+
+# 运行命令行模式
+echo "Starting simulation in command-line mode..."
+$VEINS_BIN -u Cmdenv -c Simple "$@"
+
+echo ""
+echo "=========================================="
+echo "Simulation completed"
+echo "Results saved in: results/"
+echo "=========================================="

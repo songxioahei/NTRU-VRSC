@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- SUMO路由文件 - 3辆车 -->
+<routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/routes_file.xsd">
+
+    <!-- 车辆类型定义 -->
+    <vType id="car" accel="2.6" decel="4.5" sigma="0.5" length="5" minGap="2.5" maxSpeed="50" guiShape="passenger"/>
+
+    <!-- 路由定义 -->
+    <route id="route0" edges="road"/>
+
+    <!-- 车辆定义：3辆车，间隔5秒出发 -->
+    <vehicle id="vehicle0" type="car" route="route0" depart="0" departSpeed="max" departPos="0" departLane="0" color="1,0,0"/>
+    <vehicle id="vehicle1" type="car" route="route0" depart="5" departSpeed="max" departPos="0" departLane="0" color="0,1,0"/>
+    <vehicle id="vehicle2" type="car" route="route0" depart="10" departSpeed="max" departPos="0" departLane="1" color="0,0,1"/>
+
+</routes>

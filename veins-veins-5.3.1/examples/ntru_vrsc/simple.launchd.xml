@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- SUMO启动配置文件 -->
+<launch>
+    <copy file="simple.net.xml"/>
+    <copy file="simple.rou.xml"/>
+    <basedir path="."/>
+    <seed value="0xDEADBEEF"/>
+
+    <sumo-gui>
+        <net-file value="simple.net.xml"/>
+        <route-files value="simple.rou.xml"/>
+        <start value="true"/>
+        <quit-on-end value="true"/>
+        <step-length value="0.1"/>
+        <gui-settings-file value="simple.settings.xml"/>
+    </sumo-gui>
+</launch>
