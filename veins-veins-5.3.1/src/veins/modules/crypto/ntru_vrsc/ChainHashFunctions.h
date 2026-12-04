@@ -22,7 +22,8 @@ namespace veins {
  * @param q Modulus
  * @return Polynomial uniformly distributed in R_q
  */
-Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q);
+Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q,
+                       size_t* wordsUsed = nullptr);
 
 /**
  * @brief H_chn: Chain hash function

@@ -6,12 +6,30 @@
 //
 
 #include "TrustedAuthorityV2.h"
+#include "sha3/shake256.hpp"
 #include <fstream>
 #include <iomanip>
+#include <span>
+
+using namespace veins;
+
+Define_Module(veins::TrustedAuthority);
 
 namespace veins {
 
-Define_Module(TrustedAuthority);
+namespace {
+
+std::vector<uint8_t> hashCiphertext(const std::vector<uint8_t>& c_aead)
+{
+    shake256::shake256_t hasher;
+    hasher.absorb(std::span<const uint8_t>(c_aead.data(), c_aead.size()));
+    hasher.finalize();
+    std::vector<uint8_t> out(32);
+    hasher.squeeze(std::span<uint8_t>(out.data(), out.size()));
+    return out;
+}
+
+} // namespace
 
 // ============================================================================
 // 初始化
@@ -39,11 +57,15 @@ void TrustedAuthority::initialize(int stage)
         traceSuccesses = 0;
         traceFailures = 0;
 
-        // 初始化主密钥
-        initializeMasterKey();
+        // 初始化主密钥（可能已由 registerVehicle 懒初始化）
+        if (msk.empty()) {
+            initializeMasterKey();
+        }
 
-        // 加载注册数据库
-        loadRegistrationDB();
+        // 加载注册数据库（可能已由 registerVehicle 懒加载）
+        if (registration_db.empty()) {
+            loadRegistrationDB();
+        }
 
         EV_INFO << "TrustedAuthority initialized (version=" << (int)version
                 << ", DB size=" << registration_db.size() << ")" << endl;
@@ -102,6 +124,14 @@ void TrustedAuthority::loadRegistrationDB()
 
 std::vector<uint8_t> TrustedAuthority::registerVehicle(const std::string& vehicle_id)
 {
+    // Lazy init: the app may call this before this module's initialize().
+    if (msk.empty()) {
+        initializeMasterKey();
+    }
+    if (registration_db.empty()) {
+        loadRegistrationDB();
+    }
+
     // seed_k ← PRF(msk, "SEED" || vehicle_id)
     std::vector<uint8_t> id_bytes(vehicle_id.begin(), vehicle_id.end());
     auto seed_k = KMAC256::compute(msk, id_bytes, 32, "SEED");
@@ -118,12 +148,81 @@ std::vector<uint8_t> TrustedAuthority::registerVehicle(const std::string& vehicl
     return seed_k;
 }
 
+std::vector<uint8_t> TrustedAuthority::registerVehicle(const std::string& vehicle_id,
+                                                       uint64_t id8,
+                                                       const std::vector<uint8_t>& signPub,
+                                                       const std::vector<uint8_t>& encPub)
+{
+    const std::vector<uint8_t> seed_k = registerVehicle(vehicle_id);
+    if (!signPub.empty()) {
+        signPubKeys[id8] = signPub;
+    }
+    if (!encPub.empty()) {
+        encPubKeys[id8] = encPub;
+    }
+    EV_INFO << "Registered public keys for id8=" << id8 << endl;
+    return seed_k;
+}
+
+std::vector<uint8_t> TrustedAuthority::getSignPubKey(uint64_t id8) const
+{
+    auto it = signPubKeys.find(id8);
+    return it == signPubKeys.end() ? std::vector<uint8_t>() : it->second;
+}
+
+std::vector<uint8_t> TrustedAuthority::getEncPubKey(uint64_t id8) const
+{
+    auto it = encPubKeys.find(id8);
+    return it == encPubKeys.end() ? std::vector<uint8_t>() : it->second;
+}
+
 // ============================================================================
 // 追溯（核心功能）
 // ============================================================================
 
 std::string TrustedAuthority::trace(const SigncryptionCiphertext& CT)
 {
+    std::string id = traceCore(CT);
+    if (!id.empty()) {
+        logTraceOperation(id, CT.timestamp, "TA_Operator", "Manual trace request");
+    }
+    return id;
+}
+
+std::string TrustedAuthority::traceOncePerEpoch(const SigncryptionCiphertext& CT,
+                                                const std::string& operator_id,
+                                                const std::string& reason)
+{
+    if (msk.empty()) {
+        initializeMasterKey();
+    }
+    if (registration_db.empty()) {
+        loadRegistrationDB();
+    }
+
+    const int64_t epoch = static_cast<int64_t>(CT.timestamp) /
+                          (static_cast<int64_t>(epoch_duration) * 1000);
+    if (epoch == lastTracedEpoch) {
+        return "";
+    }
+    lastTracedEpoch = epoch;
+
+    std::string id = traceCore(CT);
+    if (!id.empty()) {
+        logTraceOperation(id, CT.timestamp, operator_id, reason);
+    }
+    return id;
+}
+
+std::string TrustedAuthority::traceCore(const SigncryptionCiphertext& CT)
+{
+    if (msk.empty()) {
+        initializeMasterKey();
+    }
+    if (registration_db.empty()) {
+        loadRegistrationDB();
+    }
+
     traceRequests++;
     emit(traceRequestSignal, 1L);
 
@@ -131,11 +230,8 @@ std::string TrustedAuthority::trace(const SigncryptionCiphertext& CT)
 
     EV_INFO << "Trace request received (timestamp=" << CT.timestamp << ")" << endl;
 
-    // 1. 验证签名（可选，确保消息完整性）
-    // TODO: 调用ChainRingSignature::verify
-
-    // 2. 提取追溯标签
-    if (CT.T.size() != 33) {
+    // 1. 提取追溯标签
+    if (CT.T.size() != 65) {
         EV_ERROR << "Invalid traceable tag size: " << CT.T.size() << endl;
         traceFailures++;
         emit(traceFailureSignal, 1L);
@@ -143,7 +239,7 @@ std::string TrustedAuthority::trace(const SigncryptionCiphertext& CT)
     }
 
     uint8_t v = CT.T[0];  // 版本
-    std::vector<uint8_t> tag(CT.T.begin() + 1, CT.T.end());  // 32字节PRF标签
+    std::vector<uint8_t> tag(CT.T.begin() + 33, CT.T.end());  // 32字节 TRACE 标签
 
     // 检查版本匹配
     if (v != version) {
@@ -151,25 +247,29 @@ std::string TrustedAuthority::trace(const SigncryptionCiphertext& CT)
                 << ", got " << (int)v << endl;
     }
 
-    // 3. 计算epoch
-    uint32_t epoch = CT.timestamp / epoch_duration;
+    // 2. 计算epoch（timestamp 为毫秒，epoch 长 300 秒）
+    uint32_t epoch = CT.timestamp / (epoch_duration * 1000);
 
     std::vector<uint8_t> epoch_bytes(4);
-    epoch_bytes[0] = static_cast<uint8_t>((epoch >> 24) & 0xFF);
-    epoch_bytes[1] = static_cast<uint8_t>((epoch >> 16) & 0xFF);
-    epoch_bytes[2] = static_cast<uint8_t>((epoch >> 8) & 0xFF);
-    epoch_bytes[3] = static_cast<uint8_t>(epoch & 0xFF);
+    epoch_bytes[0] = static_cast<uint8_t>(epoch & 0xFF);
+    epoch_bytes[1] = static_cast<uint8_t>((epoch >> 8) & 0xFF);
+    epoch_bytes[2] = static_cast<uint8_t>((epoch >> 16) & 0xFF);
+    epoch_bytes[3] = static_cast<uint8_t>((epoch >> 24) & 0xFF);
+
+    // 3. 穷举比对: tag = PRF(seed_k, "TRACE" || e || H(c_aead))
+    std::vector<uint8_t> tag_input = epoch_bytes;
+    const std::vector<uint8_t> h_caead = hashCiphertext(CT.c_aead);
+    tag_input.insert(tag_input.end(), h_caead.begin(), h_caead.end());
 
     EV_INFO << "Computed epoch: " << epoch << endl;
 
-    // 4. 穷举比对
     for (const auto& id_k : registration_db) {
         // seed_k ← PRF(msk, "SEED" || id_k)
         std::vector<uint8_t> id_bytes(id_k.begin(), id_k.end());
         auto seed_k = KMAC256::compute(msk, id_bytes, 32, "SEED");
 
-        // tag' ← PRF(seed_k, "TAG" || epoch)
-        auto computed_tag = KMAC256::compute(seed_k, epoch_bytes, 32, "TAG");
+        // tag' ← PRF(seed_k, "TRACE" || e || H(c_aead))
+        auto computed_tag = KMAC256::compute(seed_k, tag_input, 32, "TRACE");
 
         // 比较
         if (computed_tag == tag) {
@@ -182,9 +282,6 @@ std::string TrustedAuthority::trace(const SigncryptionCiphertext& CT)
             traceSuccesses++;
             emit(traceSuccessSignal, 1L);
             emit(traceTimeSignal, traceTime.dbl() * 1000);
-
-            // 记录审计日志
-            logTraceOperation(id_k, CT.timestamp, "TA_Operator", "Manual trace request");
 
             return id_k;
         }
@@ -213,47 +310,40 @@ std::vector<std::string> TrustedAuthority::traceBatch(
 
     std::vector<std::string> results;
 
-    // 按epoch分组（同一epoch的标签可复用计算）
-    std::map<uint32_t, std::vector<size_t>> epoch_groups;
-
-    for (size_t i = 0; i < ciphertexts.size(); i++) {
-        uint32_t epoch = ciphertexts[i].timestamp / epoch_duration;
-        epoch_groups[epoch].push_back(i);
+    // Precompute one seed_k per registered identity.
+    std::map<std::string, std::vector<uint8_t>> seeds;
+    for (const auto& id_k : registration_db) {
+        std::vector<uint8_t> id_bytes(id_k.begin(), id_k.end());
+        seeds[id_k] = KMAC256::compute(msk, id_bytes, 32, "SEED");
     }
 
-    EV_INFO << "Grouped into " << epoch_groups.size() << " epochs" << endl;
-
-    // 对每个epoch，预计算所有车辆的标签
-    for (const auto& [epoch, indices] : epoch_groups) {
-        std::vector<uint8_t> epoch_bytes(4);
-        epoch_bytes[0] = static_cast<uint8_t>((epoch >> 24) & 0xFF);
-        epoch_bytes[1] = static_cast<uint8_t>((epoch >> 16) & 0xFF);
-        epoch_bytes[2] = static_cast<uint8_t>((epoch >> 8) & 0xFF);
-        epoch_bytes[3] = static_cast<uint8_t>(epoch & 0xFF);
-
-        // 预计算所有车辆在该epoch的标签
-        std::map<std::vector<uint8_t>, std::string> tag_to_id;
-
-        for (const auto& id_k : registration_db) {
-            std::vector<uint8_t> id_bytes(id_k.begin(), id_k.end());
-            auto seed_k = KMAC256::compute(msk, id_bytes, 32, "SEED");
-            auto tag = KMAC256::compute(seed_k, epoch_bytes, 32, "TAG");
-
-            tag_to_id[tag] = id_k;
+    for (const auto& CT : ciphertexts) {
+        if (CT.T.size() != 65) {
+            results.push_back("");
+            continue;
         }
 
-        // 查找匹配
-        for (size_t idx : indices) {
-            const auto& CT = ciphertexts[idx];
-            std::vector<uint8_t> tag(CT.T.begin() + 1, CT.T.end());
+        const uint32_t epoch = CT.timestamp / (epoch_duration * 1000);
+        std::vector<uint8_t> epoch_bytes(4);
+        epoch_bytes[0] = static_cast<uint8_t>(epoch & 0xFF);
+        epoch_bytes[1] = static_cast<uint8_t>((epoch >> 8) & 0xFF);
+        epoch_bytes[2] = static_cast<uint8_t>((epoch >> 16) & 0xFF);
+        epoch_bytes[3] = static_cast<uint8_t>((epoch >> 24) & 0xFF);
 
-            auto it = tag_to_id.find(tag);
-            if (it != tag_to_id.end()) {
-                results.push_back(it->second);
-            } else {
-                results.push_back("");  // 未找到
+        const std::vector<uint8_t> h_caead = hashCiphertext(CT.c_aead);
+        std::vector<uint8_t> tag_input = epoch_bytes;
+        tag_input.insert(tag_input.end(), h_caead.begin(), h_caead.end());
+        const std::vector<uint8_t> tag(CT.T.begin() + 33, CT.T.end());
+
+        std::string found;
+        for (const auto& kv : seeds) {
+            const auto computed = KMAC256::compute(kv.second, tag_input, 32, "TRACE");
+            if (computed == tag) {
+                found = kv.first;
+                break;
             }
         }
+        results.push_back(found);
     }
 
     return results;

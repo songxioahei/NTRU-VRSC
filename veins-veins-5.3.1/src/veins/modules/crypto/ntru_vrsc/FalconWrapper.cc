@@ -6,7 +6,7 @@
 //
 
 #include "FalconWrapper.h"
-#include "../../../../../falcon/include/falcon.hpp"
+#include "falcon/include/falcon.hpp"
 #include <cstring>
 #include <stdexcept>
 
@@ -38,9 +38,11 @@ int FalconWrapper::falcon512_sign(
     if (!sig || !siglen || !msg || !sk) return -1;
 
     try {
-        // Falcon签名（使用修正后的β²参数）
-        prng::prng_t rng;
-        falcon::sign<512>(sk, msg, mlen, sig, rng);
+        // Falcon-512 user-friendly signing API:
+        //   bool sign(skey, msg, mlen, sig)
+        if (!falcon::sign<512>(sk, msg, mlen, sig)) {
+            return -1;
+        }
 
         // Falcon-512签名固定长度666字节
         *siglen = FALCON512_SIG_SIZE;
@@ -62,7 +64,7 @@ int FalconWrapper::falcon512_verify(
 
     try {
         // Falcon验证
-        bool valid = falcon::verify<512>(pk, msg, mlen, sig);
+        bool valid = falcon::verify<512>(pk, msg, mlen, const_cast<uint8_t*>(sig));
         return valid ? 0 : -1;
     } catch (...) {
         return -1;
@@ -94,8 +96,11 @@ int FalconWrapper::falcon1024_sign(
     if (!sig || !siglen || !msg || !sk) return -1;
 
     try {
-        prng::prng_t rng;
-        falcon::sign<1024>(sk, msg, mlen, sig, rng);
+        // Falcon-1024 user-friendly signing API:
+        //   bool sign(skey, msg, mlen, sig)
+        if (!falcon::sign<1024>(sk, msg, mlen, sig)) {
+            return -1;
+        }
 
         *siglen = FALCON1024_SIG_SIZE;
         return 0;
@@ -115,7 +120,7 @@ int FalconWrapper::falcon1024_verify(
     if (siglen != FALCON1024_SIG_SIZE) return -1;
 
     try {
-        bool valid = falcon::verify<1024>(pk, msg, mlen, sig);
+        bool valid = falcon::verify<1024>(pk, msg, mlen, const_cast<uint8_t*>(sig));
         return valid ? 0 : -1;
     } catch (...) {
         return -1;

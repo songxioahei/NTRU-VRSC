@@ -10,8 +10,8 @@
 
 // 引入CTRU参考实现
 extern "C" {
-#include "kem.h"
-#include "params.h"
+#include "ctru/kem.h"
+#include "ctru/params.h"
 }
 
 namespace veins {

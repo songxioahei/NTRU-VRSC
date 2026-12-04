@@ -16,6 +16,26 @@
 
 namespace veins {
 
+namespace {
+
+// Primitive 2n-th root needed for the negacyclic (x^n+1) transform.
+int32_t findPrimitive2nRoot(int32_t n, int32_t q)
+{
+    if ((q - 1) % (2 * n) != 0) {
+        return -1;
+    }
+    for (int32_t g = 2; g < q; ++g) {
+        int32_t w = Polynomial::modPow(g, (q - 1) / (2 * n), q);
+        if (Polynomial::modPow(w, n, q) == q - 1 &&
+            Polynomial::modPow(w, n / 2, q) != q - 1) {
+            return w;
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
 // ============================================================================
 // Polynomial: Constructors
 // ============================================================================
@@ -176,25 +196,42 @@ Polynomial Polynomial::multiplyNaive(const Polynomial& other) const
 
 Polynomial Polynomial::multiplyNTT(const Polynomial& other) const
 {
-    // Find primitive root for NTT
-    int32_t primitiveRoot = findPrimitiveRoot(n, q);
-    if (primitiveRoot == -1) {
-        // Fallback to naive if no primitive root exists
+    // Negacyclic NTT for R_q = Z_q[x]/(x^n+1):
+    // twist by psi^i, cyclic NTT with omega = psi^2, pointwise multiply,
+    // inverse NTT, untwist by psi^-i.
+    int32_t psi = findPrimitive2nRoot(n, q);
+    if (psi == -1) {
         return multiplyNaive(other);
     }
 
-    // Forward NTT
-    auto nttA = ntt(coeffs, n, q, primitiveRoot);
-    auto nttB = ntt(other.coeffs, n, q, primitiveRoot);
+    const int32_t omega = static_cast<int32_t>((static_cast<int64_t>(psi) * psi) % q);
+    const int32_t psiInv = modInverse(psi, q);
 
-    // Point-wise multiplication
+    std::vector<int32_t> a(n), b(n);
+    int32_t pw = 1;
+    for (int32_t i = 0; i < n; i++) {
+        const int32_t ai = ((coeffs[i] % q) + q) % q;
+        const int32_t bi = ((other.coeffs[i] % q) + q) % q;
+        a[i] = static_cast<int32_t>((static_cast<int64_t>(ai) * pw) % q);
+        b[i] = static_cast<int32_t>((static_cast<int64_t>(bi) * pw) % q);
+        pw = static_cast<int32_t>((static_cast<int64_t>(pw) * psi) % q);
+    }
+
+    auto nttA = ntt(a, n, q, omega);
+    auto nttB = ntt(b, n, q, omega);
+
     std::vector<int32_t> nttResult(n);
     for (int32_t i = 0; i < n; ++i) {
         nttResult[i] = static_cast<int32_t>((static_cast<int64_t>(nttA[i]) * nttB[i]) % q);
     }
 
-    // Inverse NTT
-    auto result = inverseNtt(nttResult, n, q, primitiveRoot);
+    auto result = inverseNtt(nttResult, n, q, omega);
+
+    int32_t pwi = 1;
+    for (int32_t i = 0; i < n; i++) {
+        result[i] = static_cast<int32_t>((static_cast<int64_t>(result[i]) * pwi) % q);
+        pwi = static_cast<int32_t>((static_cast<int64_t>(pwi) * psiInv) % q);
+    }
 
     return Polynomial(result, q);
 }
@@ -214,7 +251,7 @@ std::vector<int32_t> Polynomial::ntt(const std::vector<int32_t>& poly, int32_t n
             std::swap(result[i], result[j]);
         }
         int32_t k = n >> 1;
-        while (j >= k) {
+        while (k > 0 && j >= k) {
             j -= k;
             k >>= 1;
         }
@@ -223,7 +260,7 @@ std::vector<int32_t> Polynomial::ntt(const std::vector<int32_t>& poly, int32_t n
 
     // Cooley-Tukey NTT
     for (int32_t len = 2; len <= n; len <<= 1) {
-        int32_t w = modPow(primitiveRoot, (q - 1) / len, q);
+        int32_t w = modPow(primitiveRoot, n / len, q);
         for (int32_t i = 0; i < n; i += len) {
             int32_t wn = 1;
             for (int32_t j = 0; j < len / 2; ++j) {
@@ -256,17 +293,15 @@ std::vector<int32_t> Polynomial::inverseNtt(const std::vector<int32_t>& poly, in
 
 int32_t Polynomial::findPrimitiveRoot(int32_t n, int32_t q)
 {
-    // Check if q ≡ 1 (mod 2n) for NTT to exist
-    if ((q - 1) % (2 * n) != 0) {
+    // Check if n | q-1 for an n-th root of unity to exist
+    if ((q - 1) % n != 0) {
         return -1;
     }
 
-    // Find 2n-th primitive root of unity mod q
-    // Try small candidates
+    // Find a primitive n-th root of unity mod q
     for (int32_t g = 2; g < q; ++g) {
-        int32_t w = modPow(g, (q - 1) / (2 * n), q);
-        // Check if w^n ≡ -1 (mod q) and w^(n/2) ≢ -1 (mod q)
-        if (modPow(w, n, q) == q - 1 && modPow(w, n / 2, q) != q - 1) {
+        int32_t w = modPow(g, (q - 1) / n, q);
+        if (w != 1 && modPow(w, n, q) == 1 && modPow(w, n / 2, q) == q - 1) {
             return w;
         }
     }

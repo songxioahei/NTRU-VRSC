@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include <string>
+#include <functional>
 #include "veins/modules/crypto/ntru_vrsc/BigInteger.h"
 #include "veins/modules/crypto/ntru_vrsc/PolynomialRing.h"
 #include "veins/modules/crypto/ntru_vrsc/NTRUParams.h"
@@ -13,8 +14,6 @@
 #include "veins/modules/crypto/ntru_vrsc/HashFunctions.h"
 #include "veins/modules/crypto/ntru_vrsc/NTRUKeyGen.h"
 #include "veins/modules/crypto/ntru_vrsc/NTRUEncrypt.h"
-#include "veins/modules/crypto/ntru_vrsc/RingSignature.h"
-#include "veins/modules/crypto/ntru_vrsc/Signcrypt.h"
 
 using namespace omnetpp;
 using namespace veins;

@@ -16,9 +16,9 @@ namespace veins {
 /**
  * @brief NTRU parameter set for a given security level
  *
- * Based on NIST PQC standards:
- * - Level 1 (128-bit): n=512, q=12289
- * - Level 3 (192-bit): n=1024, q=12289
+ * Based on the NTRU-VRSC guide §3.1:
+ * - Level I: d=512, q_sig=12289, σ_sig=165.7, β²=43533782
+ * - Level V: d=1024, q_sig=12289, σ_sig=168.4, β²=87067565
  */
 struct NTRUParams {
     int32_t n;           // Polynomial degree (must be power of 2)
@@ -31,49 +31,54 @@ struct NTRUParams {
     // Derived bounds
     int32_t normBoundKey;      // Max ‖(f,g)‖ for key generation
     int32_t normBoundTrapdoor; // Max ‖(F,G)‖ for trapdoor
-    int32_t normBoundSig;      // Max ‖z_i‖ for signature components
+    int32_t normBoundSig;      // β = sqrt(β²), for signature components
+    int64_t betaSquared;       // exact integer β² (paper's norm bound)
 
     /**
-     * @brief NIST Level 1 (128-bit security)
-     * n=512, q=12289
+     * @brief NIST Level I
+     * d=512, q_sig=12289, σ_sig=165.7, β²=43533782
      */
     static NTRUParams Level1()
     {
         NTRUParams params;
         params.n = 512;
         params.q = 12289;
-        params.sigma = 1.17 * std::sqrt(params.q / (2.0 * params.n)); // ≈ 165
-        params.s = (0.585 / M_PI) * std::sqrt(params.q * std::log(4.0)); // ≈ 1.5 * sqrt(q)
-        params.sigmaTag = 165.0;
+        params.sigma = 1.17 * std::sqrt(params.q / (2.0 * params.n)); // σ_fg ≈ 4.053
+        params.s = 165.736617183;        // σ_sig (Falcon-512)
+        params.sigmaTag = 165.736617183;
         params.securityLevel = 128;
 
         params.normBoundKey = static_cast<int32_t>(1.1 * params.sigma * std::sqrt(params.n));
         params.normBoundTrapdoor = static_cast<int32_t>(1.5 * std::sqrt(params.q) * std::sqrt(params.n));
-        params.normBoundSig = static_cast<int32_t>(params.s * std::sqrt(2 * params.n));
+        params.normBoundSig = 6598;
+        params.betaSquared = 43533782;   // exact integer, guide §3.1
 
         return params;
     }
 
     /**
-     * @brief NIST Level 3 (192-bit security)
-     * n=1024, q=12289
+     * @brief NIST Level V (formerly Level3)
+     * d=1024, q_sig=12289, σ_sig=168.4, β²=87067565
      */
     static NTRUParams Level3()
     {
         NTRUParams params;
         params.n = 1024;
         params.q = 12289;
-        params.sigma = 1.17 * std::sqrt(params.q / (2.0 * params.n)); // ≈ 117
-        params.s = (0.585 / M_PI) * std::sqrt(params.q * std::log(4.0));
-        params.sigmaTag = 117.0;
-        params.securityLevel = 192;
+        params.sigma = 1.17 * std::sqrt(params.q / (2.0 * params.n)); // σ_fg ≈ 2.866
+        params.s = 168.388571447;        // σ_sig (Falcon-1024)
+        params.sigmaTag = 168.388571447;
+        params.securityLevel = 256;
 
         params.normBoundKey = static_cast<int32_t>(1.1 * params.sigma * std::sqrt(params.n));
         params.normBoundTrapdoor = static_cast<int32_t>(1.5 * std::sqrt(params.q) * std::sqrt(params.n));
-        params.normBoundSig = static_cast<int32_t>(params.s * std::sqrt(2 * params.n));
+        params.normBoundSig = 9331;
+        params.betaSquared = 87067565;   // exact integer, guide §3.1
 
         return params;
     }
+
+    static NTRUParams Level5() { return Level3(); }
 
     /**
      * @brief Toy parameters for testing (n=64, q=97)
@@ -92,6 +97,7 @@ struct NTRUParams {
         params.normBoundKey = 50;
         params.normBoundTrapdoor = 100;
         params.normBoundSig = 80;
+        params.betaSquared = 6400;
 
         return params;
     }

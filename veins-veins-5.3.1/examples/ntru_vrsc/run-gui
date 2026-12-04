@@ -1,0 +1,23 @@
+#!/bin/bash
+#
+# Run the NTRU-VRSC example in GUI mode (Qtenv + SUMO GUI).
+# Requires a working X display (or xvfb-run).
+#
+
+set -e
+cd "$(dirname "$0")"
+
+ROOT=$(cd ../.. && pwd)
+export PATH=/home/veins/src/sumo/bin:$PATH
+export SUMO_HOME=/home/veins/src/sumo
+export LD_LIBRARY_PATH="$ROOT/out/clang-release/src:${LD_LIBRARY_PATH:-}"
+
+# The launcher must run in this directory because launchd's basedir is ".".
+python3 "$ROOT/bin/veins_launchd" -p 10000 -c sumo-gui -v \
+    -L /tmp/veins_launchd_gui.log &
+LAUNCHER=$!
+trap 'kill "$LAUNCHER" 2>/dev/null || true' EXIT
+
+sleep 1
+
+"$ROOT/bin/veins_run" -u Qtenv -c Simple --debug-on-errors=false "$@"

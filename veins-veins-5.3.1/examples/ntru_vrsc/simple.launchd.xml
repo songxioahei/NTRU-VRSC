@@ -1,18 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- SUMO启动配置文件 -->
+<!-- SUMO launch configuration for the NTRU-VRSC simple scenario -->
 <launch>
     <copy file="simple.net.xml"/>
     <copy file="simple.rou.xml"/>
+    <copy file="simple.settings.xml"/>
+    <copy file="simple.sumo.cfg" type="config"/>
     <basedir path="."/>
-    <seed value="0xDEADBEEF"/>
-
-    <sumo-gui>
-        <net-file value="simple.net.xml"/>
-        <route-files value="simple.rou.xml"/>
-        <start value="true"/>
-        <quit-on-end value="true"/>
-        <step-length value="0.1"/>
-        <gui-settings-file value="simple.settings.xml"/>
-    </sumo-gui>
+    <seed value="12345"/>
 </launch>

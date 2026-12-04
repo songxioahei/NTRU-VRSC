@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- SUMO launch configuration for the headless NTRU-VRSC simple scenario -->
+<launch>
+    <copy file="simple.net.xml"/>
+    <copy file="simple.rou.xml"/>
+    <copy file="simple.settings.xml"/>
+    <copy file="simple.sumo.cfg" type="config"/>
+    <basedir path="."/>
+    <seed value="12345"/>
+</launch>

@@ -65,3 +65,49 @@ endif
 ifeq ($(WITH_OSG), yes)
   OMNETPP_LIBS += $(OSG_LIBS)
 endif
+
+
+# ============================================================================
+# NTRU-VRSC: vendored third-party code integration
+#
+#   third_party/ntru_vrsc/ctru        CTRU-KEM reference implementation (C)
+#   third_party/ntru_vrsc/falcon      Falcon-512/1024 (header-only C++)
+#   third_party/ntru_vrsc/falcon/sha3 Falcon's pinned SHA3/SHAKE headers
+#   third_party/ntru_vrsc/sha3        itzmeanjan/sha3 (new SHAKE API)
+#   third_party/ntru_vrsc/gmp         GMP headers (Falcon keygen)
+# ============================================================================
+
+NTRU_VRSC_TP = ../third_party/ntru_vrsc
+
+INCLUDE_PATH += -I$(NTRU_VRSC_TP) \
+                -I$(NTRU_VRSC_TP)/ctru \
+                -I$(NTRU_VRSC_TP)/falcon/include \
+                -I$(NTRU_VRSC_TP)/falcon/sha3/include \
+                -I$(NTRU_VRSC_TP)/sha3/include \
+                -I$(NTRU_VRSC_TP)/gmp/include
+
+# NTRU-VRSC crypto code requires C++20 (std::span, std::bit_width, concepts).
+COPTS += -std=c++20
+
+# The CTRU reference implementation is plain C; compile it with the C
+# compiler and link its objects into the Veins library.
+CTRU_DIR = $(NTRU_VRSC_TP)/ctru
+CTRU_SRCS = $(wildcard $(CTRU_DIR)/*.c)
+CTRU_OBJS = $(patsubst $(CTRU_DIR)/%.c,$O/third_party/ntru_vrsc/ctru/%.o,$(CTRU_SRCS))
+OBJS += $(CTRU_OBJS)
+
+$O/third_party/ntru_vrsc/ctru/%.o: $(CTRU_DIR)/%.c
+	@$(MKPATH) $(dir $@)
+	$(Q)$(CC) -O3 -fPIC -march=native -DCTRU_ALPHA=3 -I$(CTRU_DIR) -MMD -MP -MF $@.d -c $< -o $@
+
+# GMP is used by Falcon key generation (mpz_class). Prefer the system
+# runtime library, fall back to the linker name if a dev package exists.
+GMP_LIB := $(firstword $(wildcard /usr/lib/x86_64-linux-gnu/libgmp.so.10 /usr/lib64/libgmp.so.10 /usr/lib/libgmp.so.10))
+ifeq ($(GMP_LIB),)
+  GMP_LIB := -lgmp
+endif
+
+LIBS += -lcrypto -ldl $(GMP_LIB)
+
+# Vendored Falcon/SHA3 headers use [[likely]]/[[unlikely]], unsupported by clang-11
+COPTS += -Wno-unknown-attributes

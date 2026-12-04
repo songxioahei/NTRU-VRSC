@@ -13,7 +13,7 @@
 | `CTRU-main/` | CTRU-KEM 参考实现（C）、安全性/失败率分析、门数估计、其他方案对比 |
 | `veins-veins-5.3.1/` | Veins 5.3.1 + NTRU-VRSC 密码库、应用层、TA、示例、测试/基准 |
 | `XKCP/` | Keccak/SHA3 参考代码 |
-| `falcon/`、`sha3/` | 上游子模块目录（构建不依赖；依赖已 vendored） |
+| `falcon/`、`sha3/` | 上游源码目录（已作为普通文件加入本仓库；构建实际使用 vendored 的 `third_party/ntru_vrsc/`） |
 | `veins-veins-5.3.1/third_party/ntru_vrsc/` | CTRU、Falcon、SHA3、GMP 头文件（**构建实际使用的代码**） |
 
 主要代码路径：

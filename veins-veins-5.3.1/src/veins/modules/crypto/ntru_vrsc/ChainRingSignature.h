@@ -116,6 +116,9 @@ public:
                        const std::vector<Polynomial>& ring,
                        const NTRUParams& params);
 
+    // Last failure reason of verify(): 0=ok, 1=bad structure, 2=norm, 3=chain
+    static int lastFailure;
+
 private:
     /**
      * @brief 构造位置标签 ⟨i⟩ (索引i的字节编码)
@@ -130,7 +133,7 @@ private:
     /**
      * @brief 检查单个分量的范数界: ‖z_i‖² ≤ β²
      */
-    static bool checkNormBound(const RingSignatureComponent& z, int32_t beta_squared);
+    static bool checkNormBound(const RingSignatureComponent& z, int64_t beta_squared);
 
     /**
      * @brief 计算 ‖z_i‖² = ‖z_{i,0}‖² + ‖z_{i,1}‖²

@@ -22,51 +22,53 @@ namespace veins {
  * CT = (c_kem, c_aead, T, ts, c_1, (z_i)_{i=1}^N) where:
  * - c_kem: CTRU-KEM密文 (960 B for n=768)
  * - c_aead: AEAD密文 (变长，包含16B tag)
- * - T: 追溯标签 (33 B = 1B版本 + 32B PRF标签)
+ * - T: 追溯标签 (65 B = 1B v + 32B t_RL + 32B trace tag)
  * - ts: 时间戳 (4 B)
- * - σ: 链式环签名 (c_1 + N×1250B)
+ * - σ: 链式环签名 (c_1 + N×无损编码响应)
  */
 struct SigncryptionCiphertext {
     // 加密部分
-    std::vector<uint8_t> c_kem;       // CTRU-KEM密文，960字节
+    std::vector<uint8_t> c_kem;       // CTRU-KEM密文
     std::vector<uint8_t> c_aead;      // AEAD密文，变长（明文+16B tag）
 
     // 追溯标签
-    std::vector<uint8_t> T;           // 33字节：v(1B) + PRF_tag(32B)
+    std::vector<uint8_t> T;           // 65字节：v(1) || t_RL(32) || tag(32)
     uint32_t timestamp;               // 4字节时间戳
 
     // 链式环签名
     RingSignature sigma;              // 链式环签名
 
     // 元数据（不传输）
-    std::vector<Polynomial> ring;     // 环成员公钥（签名用）
+    std::vector<Polynomial> ring;     // 环成员公钥（签名用；不在 CT 中传输）
+    std::vector<uint64_t> ringIds;    // 环成员 8B 截断 id（写入 CT 尾部）
     std::vector<uint8_t> pp_ver;      // 参数摘要（32B）
     uint8_t suite_id;                 // 档位标识
 
     bool isValid() const {
         return !c_kem.empty() && !c_aead.empty() &&
-               T.size() == 33 && sigma.isValid();
+               T.size() == 65 && sigma.isValid() &&
+               ringIds.size() == ring.size();
     }
 };
 
 /**
  * @brief NTRU-VRSC Chain Ring Signcryption
  *
- * 方案构造 (方案构造.md §3):
- *
  * Signcrypt:
- *   1. 追溯标签: e ← ⌊ts/|e|⌋, T ← v || PRF(seed_k, "TAG" || e)
- *   2. 加密: (c_kem, μ) ← CTRU.KEM.Encaps(h'_R)
+ *   1. 加密: (c_kem, μ) ← CTRU.KEM.Encaps(h'_R)
  *            nonce ← H("NONCE" || c_kem)[0..11]
  *            P ← (m || π)
- *            AD ← (len||L || ts || T || v || pp_ver)
+ *            AD ← (len||L || ts || v || pp_ver)
  *            c_aead ← AES-256-GCM.Enc(μ, nonce, P; AD)
+ *   2. 追溯标签: e ← ⌊ts/300⌋
+ *            T ← v || PRF(seed_k, "RL" || e)
+ *                   || PRF(seed_k, "TRACE" || e || H(c_aead))   (65 B)
  *   3. 环签名: ctx ← (len||L || len||c_kem || len||c_aead || T || ts || v || pp_ver)
  *              σ ← ChainRingSign(ctx, ring, π, sk_π, params)
  *   4. 输出: CT = (c_kem, c_aead, T, ts, σ)
  *
  * Unsigncrypt:
- *   1. 前置检查: |ts - now| ≤ Δ, 验证证书, CRL, Sybil频率
+ *   1. 新鲜度: |ts - now| ≤ 150 ms
  *   2. 环签名验证: ChainRingVerify(σ, ctx, ring, params)
  *   3. 解密: μ ← CTRU.KEM.Decaps(sk'_R, c_kem)
  *            P ← AES-256-GCM.Dec(μ, nonce, c_aead; AD)
@@ -93,6 +95,7 @@ public:
     static SigncryptionCiphertext signcrypt(
         const std::vector<uint8_t>& message,
         const std::vector<Polynomial>& ring,
+        const std::vector<uint64_t>& ringIds,
         size_t signerIndex,
         const NTRUKeyPair& signerSignKey,
         const std::vector<uint8_t>& seed_k,
@@ -136,6 +139,13 @@ public:
     static std::vector<uint8_t> serialize(const SigncryptionCiphertext& ct);
 
     /**
+     * @brief Bit length of one response polynomial's Golomb-Rice code
+     */
+    static size_t responseEncodedBits(const Polynomial& p);
+
+    static constexpr int RICE_K = 8;
+
+    /**
      * @brief Deserialize ciphertext from bytes
      */
     static SigncryptionCiphertext deserialize(
@@ -162,12 +172,11 @@ private:
 
     /**
      * @brief Construct AD (Associated Data for AEAD)
-     * AD = len||L || ts || T || v || pp_ver
+     * AD = len||L || ts || v || pp_ver
      */
     static std::vector<uint8_t> constructAD(
         const std::vector<Polynomial>& ring,
         uint32_t timestamp,
-        const std::vector<uint8_t>& T,
         uint8_t version,
         const std::vector<uint8_t>& pp_ver
     );

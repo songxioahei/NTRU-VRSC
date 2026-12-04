@@ -53,9 +53,11 @@ if args:
 
 
 # Start with default flags
-makemake_flags = ['-f', '--deep', '--make-so', '-I', '.', '-o', 'veins', '-O', 'out', '-p', 'VEINS']
+makemake_flags = ['-f', '--deep', '--make-so', '-I', '.', '-o', 'veins', '-O', 'out', '-p', 'VEINS',
+                  # unit tests are standalone programs (they contain main()); do not link them into libveins
+                  '-X', 'veins/modules/crypto/ntru_vrsc/tests']
 run_libs = [os.path.join('src', 'veins')]
-run_neds = [os.path.join('src', 'veins')]
+run_neds = [os.path.join('src', 'veins'), os.path.join('examples', 'veins')]
 run_imgs = [os.path.join('images')]
 
 

@@ -15,7 +15,7 @@ namespace veins {
 // H_tgt: HashToPoint with 5q rejection sampling
 // ============================================================================
 
-Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q) {
+Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q, size_t* wordsUsed) {
     // 5q rejection rule: 逐16bit抽取，>=5q丢弃，取mod q
     const uint32_t threshold = 5 * static_cast<uint32_t>(q);  // 5*12289 = 61445
 
@@ -30,11 +30,13 @@ Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q) 
     hasher.finalize();
 
     Polynomial result(n, q);
+    size_t words = 0;
 
     // 5q拒绝采样
     for (int32_t i = 0; i < n; ) {
         uint8_t buf[2];
         hasher.squeeze(std::span<uint8_t>(buf, 2));
+        words++;
 
         // 大端序：高字节在前
         uint16_t val = (static_cast<uint16_t>(buf[0]) << 8) | buf[1];
@@ -44,6 +46,10 @@ Polynomial HashToPoint(const std::vector<uint8_t>& input, int32_t n, int32_t q) 
             i++;
         }
         // 否则丢弃，继续抽取
+    }
+
+    if (wordsUsed) {
+        *wordsUsed = words;
     }
 
     return result;

@@ -1,92 +1,110 @@
 # Makefile for NTRU-VRSC Unit Tests
 # Copyright (C) 2024
+#
+# Uses the third-party code vendored into the Veins project tree:
+#   third_party/ntru_vrsc/{ctru,falcon,sha3,gmp}
 
 # ============================================================================
-# 编译器配置
+# Compiler configuration
 # ============================================================================
 
 CXX = g++
+CC = gcc
 CXXFLAGS = -std=c++20 -Wall -Wextra -O2 -g
+CTRU_CFLAGS = -O2 -g -fPIC -march=native -DCTRU_ALPHA=3
 
 # ============================================================================
-# 路径配置
+# Path configuration
 # ============================================================================
 
-# 源代码路径
 SRC_DIR = ..
-FALCON_ROOT = ../../../../../../falcon
-CTRU_ROOT = ../../../../../../CTRU-main/CTRU-codes-ref
+THIRD_PARTY = ../../../../../../third_party/ntru_vrsc
+CTRU_DIR = $(THIRD_PARTY)/ctru
 
-# 包含路径
 INCLUDES = -I$(SRC_DIR) \
-           -I$(FALCON_ROOT)/include \
-           -I$(FALCON_ROOT)/sha3/include \
-           -I$(CTRU_ROOT)
+           -I$(THIRD_PARTY) \
+           -I$(THIRD_PARTY)/ctru \
+           -I$(THIRD_PARTY)/falcon/include \
+           -I$(THIRD_PARTY)/falcon/sha3/include \
+           -I$(THIRD_PARTY)/sha3/include \
+           -I$(THIRD_PARTY)/gmp/include
+
+# OpenSSL for AES-256-GCM
+LDFLAGS = -lcrypto
 
 # ============================================================================
-# 库配置
+# Sources under test
 # ============================================================================
 
-# OpenSSL
-LDFLAGS = -lssl -lcrypto
-
-# CTRU静态库
-CTRU_LIB = $(CTRU_ROOT)/libctru.a
-
-# ============================================================================
-# 源文件
-# ============================================================================
-
-# 被测试的源文件
 KMAC256_SRC = $(SRC_DIR)/KMAC256.cc
 AEAD_SRC = $(SRC_DIR)/AEAD.cc
 HASH_SRC = $(SRC_DIR)/ChainHashFunctions.cc
 CTRU_SRC = $(SRC_DIR)/CTRUWrapper.cc
-FALCON_SRC = $(SRC_DIR)/FalconWrapper.cc
+POLY_SRC = $(SRC_DIR)/PolynomialRing.cc
+BIGINT_SRC = $(SRC_DIR)/BigInteger.cc
 
-# 测试文件
-TEST_KMAC256 = test_kmac256.cc
-TEST_AEAD = test_aead.cc
-TEST_HASH = test_hash_functions.cc
-TEST_CTRU = test_ctru_wrapper.cc
+# chain signcrypt test needs the Falcon-based keygen/sampler and GMP
+CHAIN_SRCS = $(SRC_DIR)/ChainSigncrypt.cc \
+             $(SRC_DIR)/ChainRingSignature.cc \
+             $(SRC_DIR)/NTRUKeyGen.cc \
+             $(SRC_DIR)/FFOSampler.cc \
+             $(SRC_DIR)/GaussianSampler.cc \
+             $(POLY_SRC) $(BIGINT_SRC) \
+             $(SRC_DIR)/HashFunctions.cc \
+             $(HASH_SRC) $(KMAC256_SRC) $(AEAD_SRC) $(CTRU_SRC)
+
+GMP_LIB = /usr/lib/x86_64-linux-gnu/libgmp.so.10
+
+# CTRU reference implementation is C; compile it with the C compiler.
+CTRU_CSRCS = $(wildcard $(CTRU_DIR)/*.c)
+CTRU_OBJS = $(patsubst $(CTRU_DIR)/%.c,ctru_%.o,$(CTRU_CSRCS))
 
 # ============================================================================
-# 目标
+# Targets
 # ============================================================================
 
-TESTS = test_kmac256 test_aead test_hash_functions test_ctru_wrapper
+TESTS = test_kmac256 test_aead test_hash_functions test_ctru_wrapper test_integration test_chain_signcrypt
 
-.PHONY: all clean run-tests
+.PHONY: all clean run-tests run-benchmark
 
-all: $(TESTS)
+all: $(TESTS) benchmark_protocol
 
-# KMAC256测试
-test_kmac256: $(TEST_KMAC256) $(KMAC256_SRC)
+%.o: $(SRC_DIR)/%.cc
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+ctru_%.o: $(CTRU_DIR)/%.c
+	$(CC) $(CTRU_CFLAGS) -I$(CTRU_DIR) -c $< -o $@
+
+test_kmac256: test_kmac256.cc $(KMAC256_SRC)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 	@echo "✓ Built test_kmac256"
 
-# AEAD测试
-test_aead: $(TEST_AEAD) $(AEAD_SRC)
+test_aead: test_aead.cc $(AEAD_SRC)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 	@echo "✓ Built test_aead"
 
-# 哈希函数测试
-test_hash_functions: $(TEST_HASH) $(HASH_SRC) $(KMAC256_SRC)
+test_hash_functions: test_hash_functions.cc $(HASH_SRC) $(KMAC256_SRC) $(POLY_SRC) $(BIGINT_SRC)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $^ $(LDFLAGS)
 	@echo "✓ Built test_hash_functions"
 
-# CTRU测试
-test_ctru_wrapper: $(TEST_CTRU) $(CTRU_SRC) $(CTRU_LIB)
-	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $(TEST_CTRU) $(CTRU_SRC) $(CTRU_LIB) $(LDFLAGS)
+test_ctru_wrapper: test_ctru_wrapper.cc $(CTRU_SRC) $(CTRU_OBJS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_ctru_wrapper.cc $(CTRU_SRC) $(CTRU_OBJS) $(LDFLAGS)
 	@echo "✓ Built test_ctru_wrapper"
 
-# 构建CTRU库
-$(CTRU_LIB):
-	@echo "Building CTRU library..."
-	cd $(CTRU_ROOT) && $(MAKE)
+test_integration: test_integration.cc $(KMAC256_SRC) $(AEAD_SRC) $(CTRU_SRC) $(CTRU_OBJS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_integration.cc $(KMAC256_SRC) $(AEAD_SRC) $(CTRU_SRC) $(CTRU_OBJS) $(LDFLAGS)
+	@echo "✓ Built test_integration"
+
+test_chain_signcrypt: test_chain_signcrypt.cc $(CHAIN_SRCS) $(CTRU_OBJS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ test_chain_signcrypt.cc $(CHAIN_SRCS) $(CTRU_OBJS) $(LDFLAGS) $(GMP_LIB)
+	@echo "✓ Built test_chain_signcrypt"
+
+benchmark_protocol: benchmark_protocol.cc $(CHAIN_SRCS) $(CTRU_OBJS)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ benchmark_protocol.cc $(CHAIN_SRCS) $(CTRU_OBJS) $(LDFLAGS) $(GMP_LIB)
+	@echo "✓ Built benchmark_protocol"
 
 # ============================================================================
-# 运行测试
+# Run tests
 # ============================================================================
 
 run-tests: all
@@ -95,32 +113,35 @@ run-tests: all
 	@echo "Running NTRU-VRSC Unit Tests"
 	@echo "========================================"
 	@echo ""
-	@./test_kmac256 || exit 1
+	@./test_kmac256
 	@echo ""
-	@./test_aead || exit 1
+	@./test_aead
 	@echo ""
-	@./test_hash_functions || exit 1
+	@./test_hash_functions
 	@echo ""
-	@./test_ctru_wrapper || exit 1
+	@./test_ctru_wrapper
+	@echo ""
+	@./test_integration
+	@echo ""
+	@./test_chain_signcrypt
 	@echo ""
 	@echo "========================================"
-	@echo "All tests completed successfully! ✓"
+	@echo "All tests completed"
 	@echo "========================================"
 
+run-benchmark: benchmark_protocol
+	./benchmark_protocol
+
 # ============================================================================
-# 清理
+# Clean
 # ============================================================================
 
 clean:
-	rm -f $(TESTS) *.o
+	rm -f $(TESTS) benchmark_protocol *.o *.d
 	@echo "✓ Cleaned test binaries"
 
-clean-all: clean
-	cd $(CTRU_ROOT) && $(MAKE) clean
-	@echo "✓ Cleaned all"
-
 # ============================================================================
-# 帮助
+# Help
 # ============================================================================
 
 help:
@@ -129,8 +150,5 @@ help:
 	@echo "Targets:"
 	@echo "  make              - Build all tests"
 	@echo "  make run-tests    - Build and run all tests"
-	@echo "  make test_kmac256 - Build KMAC256 test only"
-	@echo "  make test_aead    - Build AEAD test only"
 	@echo "  make clean        - Remove test binaries"
-	@echo "  make clean-all    - Remove tests and CTRU lib"
 	@echo "  make help         - Show this help"
